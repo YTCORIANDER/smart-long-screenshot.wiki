@@ -1,136 +1,244 @@
-<html>
-<head>
+# Technical Learning Reflection
 
-</head>
-<body>
+## What I Learned About Image Processing and Debugging While Developing a Long Screenshot Tool
 
-<h1><span class="s1"><b>Technical Learning Reflection</b></span></h1>
+> **Project:** Smart Long Screenshot — Chrome Extension  
+> **Focus:** Image cropping, coordinate mapping, overlapping frames, seam selection, occlusion handling, and root cause analysis.
 
-<h2><span class="s1"><b>What I Learned About Image Processing and Debugging While Developing a Long Screenshot Tool</b></span></h2>
+## 1. Project Background
 
-<h2><span class="s1"><b>1. Project Background</b></span></h2>
+While developing **Smart Long Screenshot**, a Chrome extension, I encountered several challenges related to capturing and stitching long webpage screenshots:
 
-<p class="p3">While developing <span class="s1"><b>Smart Long Screenshot</b></span>, a Chrome extension, I encountered several challenges related to capturing and stitching long webpage screenshots, including:</p>
+- Repeated horizontal lines appearing throughout long screenshots.
+- Sticky headers appearing multiple times in the final image.
+- Source code lines being obscured by fixed toolbars.
+- Duplicated or missing content after stitching screenshots together.
+- Visible stitching seams appearing in exported PDF documents.
 
-<ul><li>Repeated horizontal lines appearing throughout long screenshots.</li><li>Sticky headers appearing multiple times in the final image.</li><li>Source code lines being obscured by fixed toolbars.</li><li>Duplicated or missing content after stitching screenshots together.</li><li>Visible stitching seams appearing in exported PDF documents.</li></ul>
+Initially, I assumed these problems were mainly caused by CSS properties such as `position: sticky`, `position: fixed`, and `z-index`. My first approach was therefore to hide fixed elements or modify their CSS properties during screenshot capture.
 
-<p class="p4">Initially, I assumed these problems were mainly caused by CSS properties such as <code>position: sticky</code>, <code>position: fixed</code>, and <code>z-index</code>.</p>
+However, after testing different solutions, I realized that modifying CSS alone could not completely resolve these issues. **Even if a sticky header is successfully hidden, visual artifacts may still appear if the screenshot algorithm uses incorrect cropping regions or repeatedly renders overlapping pixels.**
 
-<p class="p4">Therefore, my first approach was to hide fixed elements or modify their CSS properties during screenshot capture.</p>
+This experience helped me realize that generating long screenshots involves much more than simply combining multiple images. It requires an understanding of image processing, coordinate calculations, and algorithm design.
 
-<p class="p4">However, after testing different solutions, I realized that modifying CSS alone could not completely resolve these issues.</p>
+---
 
-<p class="p5"><b>Even if a sticky header is successfully hidden, visual artifacts may still appear if the screenshot algorithm uses incorrect cropping regions or repeatedly renders overlapping pixels.</b></p>
+## 2. Image Cropping
 
-<p class="p6">This experience helped me realize that generating long screenshots involves much more than simply combining multiple images. It requires an understanding of image processing, coordinate calculations, and algorithm design.</p>
+One of the first concepts I learned was the importance of **image cropping**.
 
-<hr>
+Browser screenshot APIs capture the currently visible webpage rather than automatically extracting only the document content. When the target content is located inside an internal scrollable container, screenshots may include unwanted elements such as container borders, fixed navigation bars, shadows, and edges of scrollable regions.
 
-<h2><span class="s1"><b>2. Image Cropping</b></span></h2>
+If these pixels are not properly excluded, they may repeatedly appear in the final stitched image.
 
-<p class="p4">One of the first concepts I learned was the importance of <span class="s1"><b>Image Cropping</b></span>.</p>
+To address this problem, I adjusted the screenshot cropping region by removing approximately **6 pixels from both the top and bottom edges** of the internal scrollable container. This reduced the likelihood of unwanted interface elements appearing in the final screenshot.
 
-<p class="p4">Browser screenshot APIs capture the currently visible webpage rather than automatically extracting only the document content.</p>
+### What I Learned
 
-<p class="p3">As a result, when the target content is located inside an internal scrollable container, screenshots may include unwanted elements such as:</p>
+Image cropping is not only used to resize images. It can also help isolate relevant content and eliminate unnecessary visual information before further image processing. Cropping must be applied carefully: removing too many pixels could also remove valid document content.
 
-<ul><li>Container borders.</li><li>Fixed navigation bars.</li><li>Shadows.</li><li>Edges of scrollable regions.</li></ul>
+---
 
-<p class="p4">If these pixels are not properly excluded, they may repeatedly appear in the final stitched image.</p>
+## 3. Coordinate Mapping
 
-<p class="p4">To address this problem, I adjusted the screenshot cropping region by removing approximately <span class="s1"><b>6 pixels from both the top and bottom edges</b></span> of the internal scrollable container.</p>
+During development, I discovered that not every website scrolls through the main browser window. Some websites use internal scrollable containers.
 
-<p class="p4">This reduced the likelihood of unwanted interface elements appearing in the final screenshot.</p>
+This means that `window.scrollY` does not necessarily represent the actual scrolling position of the target document. For an internal scrollable container, the program needs to use `element.scrollTop` to obtain the relevant scroll position.
 
-<h3><span class="s1"><b>What I Learned</b></span></h3>
+The extension then uses this information to calculate where each captured screenshot belongs within the complete document. If these coordinates are inaccurate, the final stitched image may contain duplicated, missing, or misaligned content, even when the individual screenshots appear correct.
 
-<p class="p6">Image cropping is not only used to resize images. It can also help isolate relevant content and eliminate unnecessary visual information before further image processing.</p>
+A simplified relationship is:
 
-<hr>
+```text
+Document Y = Viewport Y + Scroll Offset
+```
 
-<h2><span class="s1"><b>3. Coordinate Mapping</b></span></h2>
+In practice, the container's position within the viewport, crop offsets, and device pixel ratio must also be considered.
 
-<p class="p4">During development, I discovered that not every website scrolls through the main browser window.</p>
+### What I Learned
 
-<p class="p4">Some websites use internal scrollable containers.</p>
+Accurate coordinate mapping is essential for image stitching. The program must know where each screenshot belongs within the original document to combine the images correctly.
 
-<p class="p4">This means that:</p>
+---
 
-<p class="p5"><code>window.scrollY</code></p>
+## 4. Overlapping Frames
 
-<p class="p4">does not necessarily represent the actual scrolling position of the target document.</p>
+**Overlapping frames** was one of the most important image processing concepts I learned during this project.
 
-<p class="p4">For an internal scrollable container, the program needs to use:</p>
+Long screenshot tools typically capture multiple images while scrolling through a webpage. If the scrolling distance is exactly equal to the viewport height, consecutive screenshots have no overlapping content. This approach can be vulnerable to scrolling inaccuracies, sticky toolbars, and dynamic webpage layouts.
 
-<p class="p5"><code>element.scrollTop</code></p>
+A better approach is to allow consecutive screenshots to share part of the same content.
 
-<p class="p4">to obtain the correct scroll position.</p>
+For example, consider a viewport with a height of 600 pixels:
 
-<p class="p4">The extension then uses this information to calculate where each captured screenshot belongs within the complete document.</p>
+| Parameter | Value |
+|---|---:|
+| Viewport height | 600px |
+| Scroll distance | 270px |
+| Overlapping region | 330px |
+| Overlap percentage | 55% |
 
-<p class="p4">If these coordinates are inaccurate, the final stitched image may contain duplicated, missing, or misaligned content, even when the individual screenshots appear correct.</p>
+The overlap is calculated as:
 
-<h3><span class="s1"><b>What I Learned</b></span></h3>
+```text
+Overlap = Viewport Height - Scroll Distance
+        = 600 - 270
+        = 330px
+```
 
-<p class="p4">Accurate coordinate mapping is essential for image stitching.</p>
+With this approach, the same section of the webpage may appear in multiple screenshots. Even if a sticky header obscures part of the content in one screenshot, another screenshot may still contain the complete information.
 
-<p class="p6">The program must know where each screenshot belongs within the original document to combine the images correctly.</p>
+### What I Learned
 
-<hr>
+Overlapping frames improve content coverage and provide additional image regions that can be used during stitching. However, increasing the overlap does not automatically guarantee accurate results. The algorithm must also determine which parts of the overlapping screenshots should be preserved. More overlap also means additional frames, processing time, and memory usage.
 
-<h2><span class="s1"><b>4. Overlapping Frames</b></span></h2>
+---
 
-<p class="p4"><b>Overlapping Frames</b></span> was one of the most important image processing concepts I learned during this project.</p>
+## 5. Seam Selection
 
-<p class="p4">Long screenshot tools typically capture multiple images while scrolling through a webpage.</p>
+**Seam selection** refers to choosing an appropriate boundary within the overlapping region of two consecutive screenshots. This was a key concept in solving the missing-content problem.
 
-<p class="p4">If the scrolling distance is exactly equal to the viewport height, consecutive screenshots have no overlapping content.</p>
+### Example: A Repeated GitHub Sticky Header
 
-<p class="p4">This approach can be vulnerable to scrolling inaccuracies, sticky toolbars, and dynamic webpage layouts.</p>
+When capturing a GitHub source code page, a sticky header could reappear in the middle of the stitched image. In the problematic capture, **lines 10–14 were missing** at the transition between frames.
 
-<p class="p4">A better approach is to allow consecutive screenshots to share part of the same content.</p>
+The comparison below is an **illustrative reconstruction**, not an unmodified screenshot of the original bug.
 
-<p class="p7">For example, consider a viewport with a height of 600 pixels:</p>
+![Illustrative comparison of repeated sticky header versus complete source code](images/sticky-header-comparison.png)
 
+*Figure 1. Problem vs. expected result. Left: a repeated sticky header interrupts the stitched screenshot. Right: the expected output retains all source code lines, with lines 10–14 highlighted.*
 
+Imagine that **Frame A** contains lines 1–20 and **Frame B** contains lines 10–30. If the top of Frame B is obscured by a sticky toolbar, using that part of Frame B in the final output can discard code that was correctly visible in Frame A.
 
-Parameter | Value
--- | --
-Viewport height | 600px
-Scroll distance | 270px
-Overlapping region | 330px
-Overlap percentage | 55%
+```text
+Frame A: Lines 1–20 (lines 10–14 visible)
+Frame B: Lines 10–30 (lines 10–14 obstructed)
 
+Incorrect seam: replaces valid lines with obstructed pixels
+Better seam:    keeps visible lines from Frame A and continues with Frame B
+```
 
+To address this issue, I adjusted the overlap ratio and improved the stitching boundary selection strategy. These changes resolved the missing-line problem in my testing.
 
+### What I Learned
 
-<hr>
+Image stitching is not simply about placing screenshots vertically. The algorithm must determine which pixels should be preserved and where consecutive frames should be joined. Proper seam selection can reduce duplicated content, visible stitching artifacts, and missing information.
 
-<h2><span class="s1"><b>10. Final Reflection</b></span></h2>
+---
 
-<p class="p3">Through developing Smart Long Screenshot, I gradually developed a deeper understanding of the image processing techniques involved in generating long screenshots.</p>
+## 6. Occlusion Handling
 
-<p class="p3">Before starting this project, I assumed that creating a long screenshot was relatively straightforward: scroll through a webpage, capture multiple screenshots, and combine them into one image.</p>
+**Occlusion** occurs when one visual element blocks another. For example, a sticky header may remain fixed at the top of a webpage while the content underneath continues to scroll.
 
-<p class="p3">However, during development, I discovered that even when individual screenshots appear correct, the final output can still contain duplicated content, missing source code, and visible stitching seams.</p>
+Initially, I attempted to solve this issue by hiding these elements through CSS modifications. However, this approach did not always resolve missing content in the final stitched screenshot. Even after modifying a header's appearance, the stitching algorithm may still select a screenshot region containing obstructed content or use an incorrect boundary.
 
-<p class="p3">This experience taught me that reliable image stitching requires accurate coordinate calculations, appropriate overlapping regions, and careful stitching boundary selection.</p>
+A more effective principle is to **prefer unobstructed regions when multiple screenshots contain the same content**:
 
-<p class="p3">One of the most valuable parts of this learning experience was the shift in my problem-solving approach.</p>
+- Frame A contains the complete source code.
+- Frame B contains the same code, but part of it is obscured by a sticky header.
+- The final screenshot should preserve the unobstructed content from Frame A whenever possible.
 
-<p class="p3">Initially, I focused on modifying CSS properties to address visible issues.</p>
+My implementation primarily reduces occlusion-related problems through overlapping frames and improved seam selection rather than using a complete computer-vision algorithm to automatically detect every obstruction.
 
-<p class="p3">Later, I began investigating the underlying screenshot cropping and image stitching algorithms.</p>
+### What I Learned
 
-<p class="p3">Through this process, I learned about technical concepts such as <span class="s1"><b>Overlapping Frames, Seam Selection, and Occlusion Handling</b></span>.</p>
+Occlusion handling is not simply about hiding elements that block content. More importantly, it involves avoiding obstructed image regions when constructing the final screenshot.
 
-<p class="p3">More importantly, I learned how to move beyond the visible symptoms of a problem and investigate its underlying technical causes.</p>
+---
 
-<h3><span class="s1"><b>My Biggest Takeaway</b></span></h3>
+## 7. Duplicate Pixel Rendering
 
-<p class="p4"><b>Image stitching is not simply about connecting multiple screenshots. It is about ensuring that the correct pixels appear in the correct positions while preventing duplicated, missing, or obscured content.</b></p>
+Another issue I encountered occurred during PDF export. Because consecutive screenshots contain overlapping regions, the same content may appear in multiple captured frames. If the stitching algorithm does not handle these regions correctly, the same content may be rendered multiple times.
 
-<p class="p1"><b>Effective debugging is not about repeatedly modifying the element where a problem appears. It is about understanding how the entire system works and identifying the root cause of the issue.</b></p>
+For example:
 
-</body>
-</html>
+```text
+Frame A: Content 1, Content 2, Content 3, Content 4
+Frame B: Content 3, Content 4, Content 5, Content 6
+
+Correct:   Content 1, 2, 3, 4, 5, 6
+Incorrect: Content 1, 2, 3, 4, 3, 4, 5, 6
+```
+
+When overlapping regions contain container borders or fixed interface elements, the output may also contain repeated horizontal lines.
+
+To address this problem, I improved the PDF stitching process by:
+
+1. Using the actual `scrollTop` value to calculate screenshot positions.
+2. Determining which content region each screenshot should contribute.
+3. Preventing later frames from unnecessarily overwriting content that had already been rendered.
+4. Combining these improvements with image cropping to reduce unwanted borders and fixed interface elements.
+
+### What I Learned
+
+Image stitching requires more than arranging screenshots in the correct order. It also requires careful handling of overlapping regions to prevent the same pixels or content from being rendered multiple times.
+
+---
+
+## 8. Root Cause Analysis
+
+**Root cause analysis** was probably the most valuable software engineering lesson I learned during this project.
+
+Initially, I focused primarily on the visible symptoms of each problem. When a sticky header appeared repeatedly, I tried hiding it. When horizontal lines appeared, I tried removing CSS borders. When source code was obscured, I tried modifying `position: sticky`.
+
+However, these approaches did not completely solve the problems. Eventually, I began investigating the screenshot processing algorithm itself. I realized that the underlying issues were not necessarily caused by the webpage elements, but by how the extension cropped, positioned, and stitched the captured images.
+
+| Visible Problem | Possible Underlying Cause |
+|---|---|
+| Repeated sticky headers | Multiple frames contain the same fixed interface elements |
+| Missing source code lines | The stitching algorithm selects an obstructed image region |
+| Repeated horizontal lines | Incorrect cropping or duplicated pixel rendering |
+| Misaligned content | Incorrect scroll coordinate mapping |
+| Visible PDF stitching seams | Improper handling of overlapping regions |
+
+This experience taught me to distinguish between **symptoms** and **root causes**.
+
+### What I Learned
+
+Effective debugging is not about repeatedly modifying code until something works. Instead, it involves a systematic process:
+
+1. Observe and clearly define the problem.
+2. Investigate possible causes.
+3. Develop a testable hypothesis.
+4. Modify the relevant part of the implementation.
+5. Test whether the modification resolves the issue.
+6. Reevaluate the hypothesis if the problem persists.
+
+This approach helped me become more systematic and analytical when solving technical problems.
+
+---
+
+## 9. Summary of Technical Concepts
+
+| Technical Concept | Purpose |
+|---|---|
+| **Image Cropping** | Remove unwanted regions from captured screenshots |
+| **Coordinate Mapping** | Map scrolling positions to image coordinates |
+| **Overlapping Frames** | Allow consecutive screenshots to share content |
+| **Seam Selection** | Choose appropriate boundaries within overlapping regions |
+| **Occlusion Handling** | Avoid using pixels obscured by floating or sticky elements |
+| **Image Stitching** | Combine multiple screenshot frames into one continuous image |
+| **Duplicate Pixel Rendering** | Prevent the same content from being rendered multiple times |
+| **Root Cause Analysis** | Identify underlying technical causes rather than only addressing visible symptoms |
+
+---
+
+## 10. Final Reflection
+
+Through developing Smart Long Screenshot, I gradually developed a deeper understanding of the image processing techniques involved in generating long screenshots.
+
+Before starting this project, I assumed that creating a long screenshot was relatively straightforward: scroll through a webpage, capture multiple screenshots, and combine them into one image.
+
+However, during development, I discovered that even when individual screenshots appear correct, the final output can still contain duplicated content, missing source code, and visible stitching seams.
+
+This experience taught me that reliable image stitching requires accurate coordinate calculations, appropriate overlapping regions, and careful stitching boundary selection.
+
+One of the most valuable parts of this learning experience was the shift in my problem-solving approach. Initially, I focused on modifying CSS properties to address visible issues. Later, I began investigating the underlying screenshot cropping and image stitching algorithms.
+
+Through this process, I learned about technical concepts such as **Overlapping Frames**, **Seam Selection**, and **Occlusion Handling**. More importantly, I learned how to move beyond the visible symptoms of a problem and investigate its underlying technical causes.
+
+### My Biggest Takeaway
+
+**Image stitching is not simply about connecting multiple screenshots. It is about ensuring that the correct pixels appear in the correct positions while preventing duplicated, missing, or obscured content.**
+
+**Effective debugging is not about repeatedly modifying the element where a problem appears. It is about understanding how the entire system works and identifying the root cause of the issue.**
